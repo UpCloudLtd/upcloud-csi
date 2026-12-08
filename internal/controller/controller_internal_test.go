@@ -108,3 +108,26 @@ func TestCreateVolumeRequestEncryptionAtRest(t *testing.T) {
 	p["encryption"] = "data-at-rest"
 	require.True(t, createVolumeRequestEncryptionAtRest(&csi.CreateVolumeRequest{Parameters: p}))
 }
+
+func TestVolumeZone(t *testing.T) {
+	t.Parallel()
+	c := &Controller{zone: "fi-hel1"}
+	topo := func(z string) *csi.Topology { return &csi.Topology{Segments: map[string]string{"region": z}} }
+
+	z, err := c.volumeZone(&csi.CreateVolumeRequest{})
+	require.NoError(t, err)
+	assert.Equal(t, "fi-hel1", z, "falls back to controller zone")
+
+	z, err = c.volumeZone(&csi.CreateVolumeRequest{AccessibilityRequirements: &csi.TopologyRequirement{
+		Requisite: []*csi.Topology{topo("de-fra1"), topo("fi-hel2")},
+		Preferred: []*csi.Topology{topo("fi-hel2"), topo("de-fra1")},
+	}})
+	require.NoError(t, err)
+	assert.Equal(t, "fi-hel2", z, "uses first preferred zone")
+
+	z, err = c.volumeZone(&csi.CreateVolumeRequest{AccessibilityRequirements: &csi.TopologyRequirement{
+		Requisite: []*csi.Topology{topo("de-fra1")},
+	}})
+	require.NoError(t, err)
+	assert.Equal(t, "de-fra1", z, "uses requisite when no preferred")
+}

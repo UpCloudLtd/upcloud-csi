@@ -113,7 +113,8 @@ snapshot functionality.
 
 | Value | Default | Purpose |
 | --- | --- | --- |
-| `zone` | `""` | Required UpCloud zone for both controller and node pods; no zone is selected by default |
+| `zone` | `""` | Required UpCloud zone for the controller, used as the default zone for new volumes; no zone is selected by default |
+| `node.zone` | `""` | Optional fixed zone for node pods; when empty, each node detects its own zone from the UpCloud metadata service |
 | `image.repository` | `ghcr.io/upcloudltd/upcloud-csi` | Driver image repository |
 | `image.tag` | `v1.5.1` | Pinned driver image tag |
 | `sidecars.provisioner.repository` / `tag` | `registry.k8s.io/sig-storage/csi-provisioner` / `v3.1.0` | external-provisioner |
@@ -137,7 +138,8 @@ snapshot functionality.
 Empty resource values omit the `resources` block, which is what the static manifests do.
 
 Keep `controller.replicas` at 1: the controller sidecars do not use leader election (the csi-snapshotter explicitly disables it), and `Recreate` does not prevent concurrent replicas if the replica count is greater than 1. The optional shared snapshot-controller Deployment enables leader election and defaults to 2 replicas. Use `snapshotController.enabled=true` only when intentionally letting this release manage the cluster-wide controller instead of installing one separately. It still requires the administrator to install the CRDs.
-Set the required `zone` to the UpCloud zone where the driver runs. Both node and controller modes require it; the same zone is passed to every node pod, so this chart assumes all nodes use that zone.
+
+Set `zone` to the UpCloud zone used as the controller's default. Node pods don't receive it: each node detects its own zone from the UpCloud metadata service (the Metadata service must be enabled on the servers), so volumes are created in the zone of the node the pod is scheduled to. Set `node.zone` only to force one zone on every node. The chart's StorageClasses use `volumeBindingMode: WaitForFirstConsumer`, so a volume is only created once its pod is scheduled.
 
 To leave another StorageClass as default, set `--set storageClasses.defaultClass=""` or set `storageClasses.defaultClass: ""` in a values file. All chart-managed classes are then annotated as non-default. To select the encrypted maxiops class instead, set `--set storageClasses.defaultClass=upcloud-block-storage-maxiops-encrypted`. Other valid choices are `upcloud-block-storage-maxiops`, `upcloud-block-storage-hdd`, and `upcloud-block-storage-standard`. The chart does not change StorageClasses it does not manage; check for existing defaults before selecting one. Encrypted snapshots are not supported as volume sources.
 
@@ -225,7 +227,7 @@ The release namespace has to be `kube-system` when the current objects live ther
 This example adopts the historical shared controller; use it only if that is
 the cluster's intended snapshot controller. Otherwise remove or migrate the
 historical controller separately and omit `snapshotController.enabled=true`.
-The static manifests reference Secret `upcloud`, while the chart defaults to `upcloud-csi-credentials`. Set `credentials.secretName=upcloud` when retaining the existing Secret. The chart also changes the default driver image from `latest` to `v1.5.1` and passes the configured zone to node pods; check the image and zone before adoption.
+The static manifests reference Secret `upcloud`, while the chart defaults to `upcloud-csi-credentials`. Set `credentials.secretName=upcloud` when retaining the existing Secret. The chart also changes the default driver image from `latest` to `v1.5.1` and passes the configured zone to the controller; check the image and zone before adoption.
 
 On older Helm, annotate and label each existing object before `helm upgrade --install`:
 

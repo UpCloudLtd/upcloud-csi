@@ -210,7 +210,7 @@ func (u *UpCloudService) ListStorage(ctx context.Context, zone string) ([]upclou
 	}
 	zoneStorage := make([]upcloud.Storage, 0)
 	for _, s := range storages.Storages {
-		if s.Zone == zone && s.Type == upcloud.StorageTypeNormal {
+		if (zone == "" || s.Zone == zone) && s.Type == upcloud.StorageTypeNormal {
 			zoneStorage = append(zoneStorage, s)
 		}
 	}

@@ -58,9 +58,16 @@ func NewController(svc service.Service, zone string, maxVolumesPerNode int, dele
 func (c *Controller) CreateVolume(ctx context.Context, req *csi.CreateVolumeRequest) (resp *csi.CreateVolumeResponse, err error) {
 	log := logger.WithServerContext(ctx, c.log).WithField(logger.VolumeNameKey, req.GetName())
 
-	if err := validateCreateVolumeRequest(req, c.zone); err != nil {
+	if err := validateCreateVolumeRequest(req); err != nil {
 		return nil, err
 	}
+	// pick the zone from the topology requirements sent by the CO (the zone of the
+	// node the pod was scheduled to when WaitForFirstConsumer is used).
+	zone, err := c.volumeZone(req)
+	if err != nil {
+		return nil, err
+	}
+	log = log.WithField(logger.ZoneKey, zone)
 	// get volume first, and skip if exists
 	volumes, err := c.svc.GetStorageByName(ctx, req.GetName())
 	if err != nil {
@@ -83,12 +90,12 @@ func (c *Controller) CreateVolume(ctx context.Context, req *csi.CreateVolumeRequ
 
 	var vol *upcloud.StorageDetails
 	if volContentSrc := req.GetVolumeContentSource(); volContentSrc != nil {
-		if vol, err = c.createVolumeFromSource(ctx, req, storageSizeGB, tier); err != nil {
+		if vol, err = c.createVolumeFromSource(ctx, req, zone, storageSizeGB, tier); err != nil {
 			return nil, err
 		}
 	} else {
 		volumeReq := &request.CreateStorageRequest{
-			Zone:      c.zone,
+			Zone:      zone,
 			Title:     req.GetName(),
 			Size:      storageSizeGB,
 			Tier:      tier,
@@ -108,7 +115,7 @@ func (c *Controller) CreateVolume(ctx context.Context, req *csi.CreateVolumeRequ
 			AccessibleTopology: []*csi.Topology{
 				{
 					Segments: map[string]string{
-						"region": c.zone,
+						"region": zone,
 					},
 				},
 			},
@@ -135,11 +142,14 @@ func createVolumeExistsResponse(req *csi.CreateVolumeRequest, volumes []*upcloud
 			VolumeId:      vol.UUID,
 			CapacityBytes: int64(vol.Size) * giB,
 			ContentSource: req.GetVolumeContentSource(),
+			AccessibleTopology: []*csi.Topology{
+				{Segments: map[string]string{"region": vol.Zone}},
+			},
 		},
 	}, nil
 }
 
-func (c *Controller) createVolumeFromSource(ctx context.Context, req *csi.CreateVolumeRequest, storageSizeGB int, tier string) (*upcloud.StorageDetails, error) {
+func (c *Controller) createVolumeFromSource(ctx context.Context, req *csi.CreateVolumeRequest, zone string, storageSizeGB int, tier string) (*upcloud.StorageDetails, error) {
 	volContentSrc := req.GetVolumeContentSource()
 	if volContentSrc == nil {
 		return nil, status.Error(codes.Internal, "got empty volume content source")
@@ -180,7 +190,7 @@ func (c *Controller) createVolumeFromSource(ctx context.Context, req *csi.Create
 	}
 	volumeReq := &request.CloneStorageRequest{
 		UUID:      src.UUID,
-		Zone:      c.zone,
+		Zone:      zone,
 		Tier:      tier,
 		Title:     req.GetName(),
 		Encrypted: upcloud.FromBool(createVolumeRequestEncryptionAtRest(req)),
@@ -398,7 +408,8 @@ func (c *Controller) ListVolumes(ctx context.Context, req *csi.ListVolumesReques
 		return nil, status.Error(codes.Aborted, "failed to parse starting_token")
 	}
 	log.Info("getting list of storages")
-	volumes, err := c.svc.ListStorage(ctx, c.zone)
+	// empty zone = list volumes from all zones
+	volumes, err := c.svc.ListStorage(ctx, "")
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "listvolumes failed with: %s", err.Error())
 	}
@@ -770,7 +781,7 @@ func createVolumeRequestEncryptionAtRest(r *csi.CreateVolumeRequest) bool {
 	return false
 }
 
-func validateCreateVolumeRequest(r *csi.CreateVolumeRequest, zone string) error {
+func validateCreateVolumeRequest(r *csi.CreateVolumeRequest) error {
 	if r.GetName() == "" {
 		return status.Error(codes.InvalidArgument, "CreateVolume Name cannot be empty")
 	}
@@ -782,19 +793,32 @@ func validateCreateVolumeRequest(r *csi.CreateVolumeRequest, zone string) error 
 	if violations := validateCapabilities(r.VolumeCapabilities); len(violations) > 0 {
 		return status.Error(codes.InvalidArgument, fmt.Sprintf("CreateVolume failed with the following violations: %s", strings.Join(violations, ", ")))
 	}
-	if r.GetAccessibilityRequirements() != nil {
-		for _, t := range r.AccessibilityRequirements.Requisite {
-			region, ok := t.Segments["region"]
-			if !ok {
-				continue // nothing to do
-			}
+	return nil
+}
 
-			if region != zone {
-				return status.Errorf(codes.ResourceExhausted, "volume can be only created in region: %q, got: %q", zone, region)
-			}
+// volumeZone returns the zone where a new volume should be created.
+// Order: first "preferred" topology (the scheduled node's zone with
+// WaitForFirstConsumer), then first "requisite" topology, and finally the
+// controller's own zone when the CO sent no topology requirements.
+func (c *Controller) volumeZone(r *csi.CreateVolumeRequest) (string, error) {
+	ar := r.GetAccessibilityRequirements()
+	if ar == nil {
+		return c.zone, nil
+	}
+	for _, t := range ar.GetPreferred() {
+		if z := t.GetSegments()["region"]; z != "" {
+			return z, nil
 		}
 	}
-	return nil
+	for _, t := range ar.GetRequisite() {
+		if z := t.GetSegments()["region"]; z != "" {
+			return z, nil
+		}
+	}
+	if c.zone == "" {
+		return "", status.Error(codes.InvalidArgument, "unable to determine zone for volume: no topology requirements and no default zone configured")
+	}
+	return c.zone, nil
 }
 
 func validateControllerPublishVolumeRequest(r *csi.ControllerPublishVolumeRequest) error {

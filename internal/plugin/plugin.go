@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/UpCloudLtd/upcloud-csi/internal/controller"
@@ -68,6 +71,15 @@ func newPluginServer(c config.Config, l *logrus.Entry) (*server.PluginServer, er
 
 func newNodePluginServer(c config.Config, l *logrus.Entry) (*server.PluginServer, error) {
 	l = l.WithField(logger.NodeIDKey, c.NodeHost)
+	if c.Zone == "" {
+		// node mode has no API credentials: ask the local UpCloud metadata service
+		// which zone this server is in, so every node reports its own topology.
+		if z, err := zoneFromMetadata(); err == nil {
+			c.Zone = z
+		} else {
+			l.WithError(err).Warn("unable to detect zone from metadata service")
+		}
+	}
 	if c.Zone != "" {
 		l = l.WithField(logger.ZoneKey, c.Zone)
 	}
@@ -136,6 +148,34 @@ func autoConfigureZone(svc *service.UpCloudService, c *config.Config) {
 			c.Zone = srv.Zone
 		}
 	}
+}
+
+// zoneFromMetadata reads the server's zone from the UpCloud metadata service
+// (requires Metadata service to be enabled on the server).
+func zoneFromMetadata() (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://169.254.169.254/metadata/v1/region", nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("metadata service returned %s", resp.Status)
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 256))
+	if err != nil {
+		return "", err
+	}
+	z := strings.TrimSpace(string(b))
+	if z == "" {
+		return "", errors.New("metadata service returned empty region")
+	}
+	return z, nil
 }
 
 func hostname() string {

@@ -208,7 +208,6 @@ def set_expected_chart_workload_changes(docs):
         "--endpoint=$(CSI_ENDPOINT)",
         "--nodehost=$(NODE_ID)",
         "--mode=node",
-        f"--zone={ZONE}",
     ]
     node_plugin["env"] = [
         env for env in node_plugin["env"]
@@ -363,14 +362,24 @@ def main():
     if normalize(encrypted_class) != expected_encrypted:
         print("encrypted StorageClass must match maxiops with data-at-rest encryption and a non-default annotation")
         ok = False
-    for workload in (default_controller, default_node):
+    # The controller gets the chart zone as its fallback. Node pods get no --zone
+    # by default so that each node detects its own zone (multi-zone clusters).
+    for workload, expected_zone in ((default_controller, [f"--zone={ZONE}"]), (default_node, [])):
         plugin = next(
             c for c in workload["spec"]["template"]["spec"]["containers"]
             if c["name"] == "csi-upcloud-plugin"
         )
-        if [arg for arg in plugin["args"] if arg.startswith("--zone=")] != [f"--zone={ZONE}"]:
+        if [arg for arg in plugin["args"] if arg.startswith("--zone=")] != expected_zone:
             print(f"{workload['kind']} has an incorrect zone")
             ok = False
+    node_zone_docs = helm_template("kube-system", ["node.zone=de-fra1"])
+    node_zone_plugin = next(
+        c for c in find(node_zone_docs, "DaemonSet", "csi-upcloud-node")["spec"]["template"]["spec"]["containers"]
+        if c["name"] == "csi-upcloud-plugin"
+    )
+    if [arg for arg in node_zone_plugin["args"] if arg.startswith("--zone=")] != ["--zone=de-fra1"]:
+        print("node.zone must set --zone on the node DaemonSet")
+        ok = False
     ok = check_credentials(default_plugin, "upcloud-csi-credentials") and ok
 
     pod = default_controller["spec"]["template"]["spec"]
@@ -540,7 +549,8 @@ def main():
             controller_plugin_env["UPCLOUD_USERNAME"]["valueFrom"]["secretKeyRef"]["name"] == "my-secret",
             controller_plugin_env["UPCLOUD_PASSWORD"]["valueFrom"]["secretKeyRef"]["name"] == "my-secret",
             "--mode=node" in node_plugin["args"],
-            "--zone=de-fra1" in node_plugin["args"],
+            # top-level zone is controller-only; nodes detect their own zone
+            not any(arg.startswith("--zone=") for arg in node_plugin["args"]),
             "--nodehost=$(NODE_ID)" in node_plugin["args"],
             "NODE_ID" in node_plugin_env,
             node_plugin_env["NODE_ID"]["valueFrom"]["fieldRef"]["fieldPath"] == "spec.nodeName",
