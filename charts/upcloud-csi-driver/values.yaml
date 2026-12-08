@@ -68,3 +68,8 @@ storageClasses:
 
 volumeSnapshotClass:
   enabled: true
+
+node:
+  # Optional fixed zone for node plugins. Leave empty so every node detects its
+  # own zone from the UpCloud metadata service (needed for multi-zone clusters).
+  zone: ""

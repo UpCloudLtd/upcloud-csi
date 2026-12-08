@@ -24,6 +24,7 @@ metadata:
 parameters:
   tier: maxiops
 provisioner: storage.csi.upcloud.com
+volumeBindingMode: WaitForFirstConsumer
 allowVolumeExpansion: true
 reclaimPolicy: Retain
 
@@ -38,6 +39,7 @@ metadata:
 parameters:
   tier: hdd
 provisioner: storage.csi.upcloud.com
+volumeBindingMode: WaitForFirstConsumer
 allowVolumeExpansion: true
 reclaimPolicy: Retain
 
@@ -52,6 +54,7 @@ metadata:
 parameters:
   tier: standard
 provisioner: storage.csi.upcloud.com
+volumeBindingMode: WaitForFirstConsumer
 allowVolumeExpansion: true
 reclaimPolicy: Retain
 
@@ -84,6 +87,7 @@ spec:
             - "--csi-address=$(ADDRESS)"
             - "--v=5"
             - "--timeout=600s"
+            - "--feature-gates=Topology=true"
           env:
             - name: ADDRESS
               value: /var/lib/csi/sockets/pluginproxy/csi.sock

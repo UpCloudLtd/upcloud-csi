@@ -35,5 +35,6 @@ parameters:
 provisioner: storage.csi.upcloud.com
 allowVolumeExpansion: true
 reclaimPolicy: Retain
+volumeBindingMode: WaitForFirstConsumer
 {{- end }}
 {{- end }}
