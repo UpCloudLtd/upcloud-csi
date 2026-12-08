@@ -248,7 +248,6 @@ def set_expected_chart_workload_changes(docs):
         if doc.get("kind") not in {"Deployment", "DaemonSet"}:
             continue
         for container in doc["spec"]["template"]["spec"]["containers"]:
-            container["image"] = container["image"].replace("k8s.gcr.io/", "registry.k8s.io/")
             if container["name"] == "csi-upcloud-plugin":
                 container["image"] = "ghcr.io/upcloudltd/upcloud-csi:v1.5.1"
 

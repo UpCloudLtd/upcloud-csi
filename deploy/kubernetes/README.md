@@ -146,26 +146,26 @@ Kubernetes CSI sidecar containers are a set of standard containers which contain
 #### [external-provisioner](https://github.com/kubernetes-csi/external-provisioner)
 Watches the Kubernetes API server for `PersistentVolumeClaim` objects and triggers `CreateVolume` and `DeleteVolume` operations against the driver.  
 Provides the ability to request a volume be pre-populated from a [data source](https://kubernetes-csi.github.io/docs/volume-datasources.html) during provisioning. 
-- Image: k8s.gcr.io/sig-storage/csi-provisioner
+- Image: registry.k8s.io/sig-storage/csi-provisioner
 - Controller capability: `CREATE_DELETE_VOLUME`
 
 #### [external-attacher](https://github.com/kubernetes-csi/external-attacher)
 Watches the Kubernetes API server for `VolumeAttachment` objects and triggers `ControllerPublishVolume` and `ControllerUnpublishVolume` operations against the driver. 
-- Image: k8s.gcr.io/sig-storage/csi-attacher
+- Image: registry.k8s.io/sig-storage/csi-attacher
 - Controller capability: `PUBLISH_UNPUBLISH_VOLUME`
 
 #### [external-snapshotter](https://github.com/kubernetes-csi/external-snapshotter) <sub>Beta/GA</sub>
 Watches the Kubernetes API server for `VolumeSnapshot` and `VolumeSnapshotContent` CRD objects and triggers `CreateSnapshot`, `DeleteSnapshot` and `ListSnapshots` operations against the driver. 
-- Image: k8s.gcr.io/sig-storage/csi-snapshotter
+- Image: registry.k8s.io/sig-storage/csi-snapshotter
 - Controller capability: `CREATE_DELETE_SNAPSHOT`, `LIST_SNAPSHOTS`
 
 #### [external-resizer](https://github.com/kubernetes-csi/external-resizer)
 Watches the Kubernetes API server for `PersistentVolumeClaim` object edits and triggers `ControllerExpandVolume` operation against the driver if volume size is increased.
-- Image: k8s.gcr.io/sig-storage/csi-resizer
+- Image: registry.k8s.io/sig-storage/csi-resizer
 - Plugin capability: `VolumeExpansion_OFFLINE`
 
 ### Node
 #### [node-driver-registrar](https://github.com/kubernetes-csi/node-driver-registrar)
 Fetches driver information using `NodeGetInfo` from the driver and registers it with the kubelet on that node using unix domain socket.  
 Kubelet triggers `NodeGetInfo`, `NodeStageVolume`, and `NodePublishVolume` operations against the driver. 
-- Image: k8s.gcr.io/sig-storage/csi-node-driver-registrar
+- Image: registry.k8s.io/sig-storage/csi-node-driver-registrar
