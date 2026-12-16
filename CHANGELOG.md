@@ -5,6 +5,19 @@ See updating [Changelog example here](https://keepachangelog.com/en/1.0.0/)
 
 ## [Unreleased]
 
+### Added
+- helm: `extraArgs` for additional arguments of the provisioner and the controller plugin
+- helm: `controller.logLevel` and `node.logLevel` for the driver and `sidecarVerbosity` for the sidecars
+- helm: `storageClasses.tiers` and `storageClasses.encryptedTiers` to choose plain and encrypted StorageClasses per tier
+
+### Changed
+- helm: rendering fails if `controller.replicas` is greater than 1, because the controller has no leader election
+
+### Fixed
+- helm: default driver image is v1.5.2, taken from the chart's `appVersion`
+- helm: migration guide deletes the controller StatefulSet of installations up to v1.5.1, so that only one controller runs, and describes migration with Helm 4
+- helm: README now matches the chart default `snapshotController.enabled: true`
+
 ## [1.5.2]
 
 ### Changed

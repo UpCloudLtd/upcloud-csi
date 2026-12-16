@@ -8,7 +8,11 @@ zone: ""
 
 image:
   repository: ghcr.io/upcloudltd/upcloud-csi
-  tag: v1.5.1
+  # Empty uses the chart's appVersion.
+  tag: ""
+
+# klog verbosity (--v) of the CSI sidecars and the snapshot controller.
+sidecarVerbosity: 5
 
 # Sidecar repositories and pinned tags can also be overridden.
 sidecars:
@@ -31,13 +35,16 @@ sidecars:
     repository: registry.k8s.io/sig-storage/csi-node-driver-registrar
     tag: v2.5.0
 
-# Keep one controller replica: its sidecars do not use leader election.
+# Keep one controller replica (0 stops it, rendering fails above 1): its sidecars do not use leader election.
 # Recreate upgrades briefly interrupt controller operations.
 controller:
   replicas: 1
   tolerations: []
+  # Driver log level: panic, fatal, error, warn, warning, info, debug or trace.
+  logLevel: info
 
 # The shared snapshot controller is normally installed by the cluster administrator.
+# Set enabled to false when the cluster already runs one.
 snapshotController:
   enabled: true
   replicas: 2
@@ -61,10 +68,24 @@ resources:
     registrar: {}
     plugin: {}
 
+# Additional arguments, appended after the chart's arguments of the container.
+extraArgs:
+  controller:
+    provisioner: []
+    plugin: []
+
 storageClasses:
   enabled: true
+  # Each tier creates upcloud-block-storage-<tier>, each encrypted tier
+  # upcloud-block-storage-<tier>-encrypted. Tiers: maxiops, hdd, standard.
+  tiers: [maxiops, hdd, standard]
+  encryptedTiers: [maxiops]
   # StorageClass to mark as default; set to "" to leave all non-default.
   defaultClass: upcloud-block-storage-maxiops
 
 volumeSnapshotClass:
   enabled: true
+
+node:
+  # Driver log level of the node plugin, values as for controller.logLevel.
+  logLevel: info
