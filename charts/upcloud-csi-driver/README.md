@@ -18,7 +18,7 @@ UpCloud Managed Kubernetes (UKS) already includes this driver. Skip this chart o
 ## Prerequisites
 
 - Kubernetes 1.20 or newer. The bundled snapshotter v4.2.1 and provisioner v3.1.0 require at least 1.20; the provisioner recommends 1.22.
-- Linux AMD64 nodes for the default driver image; the v1.5.1 published image is AMD64-only.
+- Linux AMD64 nodes for the default driver image; the published images are AMD64-only.
 - Helm 3 or newer
 - A pre-existing Kubernetes Secret named `upcloud-csi-credentials`, containing either `username` and `password` or `token`.
 
@@ -63,7 +63,8 @@ SNAPSHOTTER=https://raw.githubusercontent.com/kubernetes-csi/external-snapshotte
 kubectl apply -f "$SNAPSHOTTER/client/config/crd/snapshot.storage.k8s.io_volumesnapshots.yaml"
 kubectl apply -f "$SNAPSHOTTER/client/config/crd/snapshot.storage.k8s.io_volumesnapshotcontents.yaml"
 kubectl apply -f "$SNAPSHOTTER/client/config/crd/snapshot.storage.k8s.io_volumesnapshotclasses.yaml"
-# Run these two lines only if the cluster has no compatible snapshot controller.
+# Run these two lines only if the cluster has no compatible snapshot controller
+# and you set snapshotController.enabled=false.
 kubectl apply -f "$SNAPSHOTTER/deploy/kubernetes/snapshot-controller/rbac-snapshot-controller.yaml"
 kubectl apply -f "$SNAPSHOTTER/deploy/kubernetes/snapshot-controller/setup-snapshot-controller.yaml"
 kubectl -n kube-system rollout status deployment/snapshot-controller
@@ -115,31 +116,47 @@ snapshot functionality.
 | --- | --- | --- |
 | `zone` | `""` | Required UpCloud zone for both controller and node pods; no zone is selected by default |
 | `image.repository` | `ghcr.io/upcloudltd/upcloud-csi` | Driver image repository |
-| `image.tag` | `v1.5.1` | Pinned driver image tag |
+| `image.tag` | `""` | Driver image tag; empty uses the chart's `appVersion` |
+| `sidecarVerbosity` | `5` | klog verbosity (`--v`) of the CSI sidecars and the snapshot controller |
 | `sidecars.provisioner.repository` / `tag` | `registry.k8s.io/sig-storage/csi-provisioner` / `v3.1.0` | external-provisioner |
 | `sidecars.attacher.repository` / `tag` | `registry.k8s.io/sig-storage/csi-attacher` / `v3.4.0` | external-attacher |
 | `sidecars.resizer.repository` / `tag` | `registry.k8s.io/sig-storage/csi-resizer` / `v1.4.0` | external-resizer |
 | `sidecars.snapshotter.repository` / `tag` | `registry.k8s.io/sig-storage/csi-snapshotter` / `v4.2.1` | external-snapshotter |
 | `sidecars.snapshotController.repository` / `tag` | `registry.k8s.io/sig-storage/snapshot-controller` / `v4.2.1` | snapshot-controller |
 | `sidecars.nodeDriverRegistrar.repository` / `tag` | `registry.k8s.io/sig-storage/csi-node-driver-registrar` / `v2.5.0` | node-driver-registrar |
-| `controller.replicas` | `1` | Controller Deployment replicas; keep at 1 |
+| `controller.replicas` | `1` | Controller Deployment replicas; 0 or 1 |
 | `controller.tolerations` | `[]` | Tolerations for the controller pod |
-| `snapshotController.enabled` | `false` | Opt into the historical shared snapshot controller only if the cluster has none |
+| `controller.logLevel` / `node.logLevel` | `info` | Driver log level (`--log-level`) of the controller and node plugins |
+| `snapshotController.enabled` | `true` | Keep the historical shared snapshot controller only if the cluster has none |
 | `snapshotController.replicas` | `2` | Optional shared snapshot-controller Deployment replicas |
 | `credentials.secretName` | `upcloud-csi-credentials` | Existing Secret name |
 | `resources.controller.*` | `{}` | Requests and limits for provisioner, attacher, resizer, snapshotter, and plugin |
 | `resources.snapshotController` | `{}` | Requests and limits for snapshot-controller |
 | `resources.node.registrar` / `resources.node.plugin` | `{}` | Requests and limits for the node pods |
-| `storageClasses.enabled` | `true` | Create the four UpCloud StorageClasses |
+| `extraArgs.controller.provisioner` / `plugin` | `[]` | Additional arguments for the provisioner and the controller plugin |
+| `storageClasses.enabled` | `true` | Create the StorageClasses listed in `tiers` and `encryptedTiers` |
+| `storageClasses.tiers` | `[maxiops, hdd, standard]` | Tiers that get an unencrypted StorageClass |
+| `storageClasses.encryptedTiers` | `[maxiops]` | Tiers that get a StorageClass with encryption at rest |
 | `storageClasses.defaultClass` | `upcloud-block-storage-maxiops` | Chart-managed StorageClass to mark as default; set to `""` for none |
 | `volumeSnapshotClass.enabled` | `true` | Create `upcloud-csi-snapshotclass` |
 
 Empty resource values omit the `resources` block, which is what the static manifests do.
 
-Keep `controller.replicas` at 1: the controller sidecars do not use leader election (the csi-snapshotter explicitly disables it), and `Recreate` does not prevent concurrent replicas if the replica count is greater than 1. The optional shared snapshot-controller Deployment enables leader election and defaults to 2 replicas. Use `snapshotController.enabled=true` only when intentionally letting this release manage the cluster-wide controller instead of installing one separately. It still requires the administrator to install the CRDs.
+Keep `controller.replicas` at 1 (0 stops the controller, rendering fails above 1): the controller sidecars do not use leader election (the csi-snapshotter explicitly disables it), and `Recreate` does not prevent concurrent replicas if the replica count is greater than 1. The optional shared snapshot-controller Deployment enables leader election and defaults to 2 replicas. Set `snapshotController.enabled=false` if the cluster already runs a snapshot controller. It still requires the administrator to install the CRDs.
 Set the required `zone` to the UpCloud zone where the driver runs. Both node and controller modes require it; the same zone is passed to every node pod, so this chart assumes all nodes use that zone.
 
-To leave another StorageClass as default, set `--set storageClasses.defaultClass=""` or set `storageClasses.defaultClass: ""` in a values file. All chart-managed classes are then annotated as non-default. To select the encrypted maxiops class instead, set `--set storageClasses.defaultClass=upcloud-block-storage-maxiops-encrypted`. Other valid choices are `upcloud-block-storage-maxiops`, `upcloud-block-storage-hdd`, and `upcloud-block-storage-standard`. The chart does not change StorageClasses it does not manage; check for existing defaults before selecting one. Encrypted snapshots are not supported as volume sources.
+To leave another StorageClass as default, set `--set storageClasses.defaultClass=""` or set `storageClasses.defaultClass: ""` in a values file. All chart-managed classes are then annotated as non-default. To select the encrypted maxiops class instead, set `--set storageClasses.defaultClass=upcloud-block-storage-maxiops-encrypted`. Other valid choices are the other classes the chart creates. The chart does not change StorageClasses it does not manage; check for existing defaults before selecting one. Encrypted snapshots are not supported as volume sources.
+
+Each entry in `storageClasses.tiers` creates `upcloud-block-storage-<tier>`, each entry in `storageClasses.encryptedTiers` `upcloud-block-storage-<tier>-encrypted` with `encryption: data-at-rest`. Tiers are `maxiops`, `hdd`, and `standard`. Example with encrypted classes only:
+
+```yaml
+storageClasses:
+  tiers: []
+  encryptedTiers: [maxiops, hdd, standard]
+  defaultClass: upcloud-block-storage-standard-encrypted
+```
+
+With `--set`, `{}` yields a list with one empty string. Use `--set-json 'storageClasses.tiers=[]'` for an empty list.
 
 Example resource override:
 
@@ -152,6 +169,15 @@ resources:
         memory: 128Mi
       limits:
         memory: 256Mi
+```
+
+Example extra argument, so that the UpCloud control panel shows which cluster a volume belongs to:
+
+```yaml
+extraArgs:
+  controller:
+    provisioner:
+      - --volume-name-prefix=pvc-my-cluster
 ```
 
 Example controller toleration:
@@ -171,7 +197,7 @@ helm install upcloud-csi charts/upcloud-csi-driver \
   --values my-values.yaml
 ```
 
-Override `image.repository` and `image.tag`, or any `sidecars.*.repository` and `sidecars.*.tag`, to use different images. The defaults use driver release v1.5.1 and the existing static-manifest sidecar versions; the static driver manifest still uses `latest`.
+Override `image.repository` and `image.tag`, or any `sidecars.*.repository` and `sidecars.*.tag`, to use different images. The defaults use the driver release in the chart's `appVersion` and the existing static-manifest sidecar versions; the static driver manifest still uses `latest`.
 
 ## Upgrade
 
@@ -184,7 +210,7 @@ Changing the driver or sidecar image updates the controller Deployment and node 
 
 Snapshot CRDs and an externally managed shared controller are not changed by
 Helm upgrades. An upgrade from a chart release that managed the shared controller
-will remove that Deployment unless `snapshotController.enabled=true` is set;
+will remove that Deployment if `snapshotController.enabled=false` is set;
 ensure another compatible controller is running before switching ownership.
 CRDs installed by an older chart remain in the cluster and must be maintained
 separately.
@@ -210,6 +236,14 @@ Removing a StorageClass leaves existing volumes in place. PersistentVolumeClaims
 
 The chart manages the driver objects from `rbac-upcloud-csi.yaml` and `setup-upcloud-csi.yaml`. A fresh `helm install` fails while those objects already exist, because they have no Helm ownership metadata.
 
+Installations from the static manifests up to v1.5.1 run `csi-upcloud-controller` as a StatefulSet, the chart runs it as a Deployment. Adoption only covers objects the chart renders, so delete the StatefulSet first. Otherwise it keeps running next to the Deployment, and two controllers without leader election handle the same volumes:
+
+```bash
+kubectl -n kube-system delete statefulset csi-upcloud-controller
+```
+
+Mounted volumes keep working. Volume operations such as provisioning, attaching, and resizing pause until the chart's controller is running.
+
 Adopt them with Helm 3.17 or newer:
 
 ```bash
@@ -224,8 +258,21 @@ helm upgrade --install upcloud-csi charts/upcloud-csi-driver \
 The release namespace has to be `kube-system` when the current objects live there.
 This example adopts the historical shared controller; use it only if that is
 the cluster's intended snapshot controller. Otherwise remove or migrate the
-historical controller separately and omit `snapshotController.enabled=true`.
-The static manifests reference Secret `upcloud`, while the chart defaults to `upcloud-csi-credentials`. Set `credentials.secretName=upcloud` when retaining the existing Secret. The chart also changes the default driver image from `latest` to `v1.5.1` and passes the configured zone to node pods; check the image and zone before adoption.
+historical controller separately and set `snapshotController.enabled=false`.
+The static manifests reference Secret `upcloud`, while the chart defaults to `upcloud-csi-credentials`. Set `credentials.secretName=upcloud` when retaining the existing Secret. The chart also changes the default driver image from `latest` to the chart's `appVersion` and passes the configured zone to node pods; check the image and zone before adoption.
+
+Helm 4 applies changes server-side, so adoption fails with conflicts on fields that `kubectl apply` still owns. `--force-conflicts` gets the first upgrade through, but later upgrades fail again. With Helm 4, delete the objects of the static manifests instead and install the chart:
+
+```bash
+kubectl delete -f setup-upcloud-csi.yaml -f rbac-upcloud-csi.yaml
+helm install upcloud-csi charts/upcloud-csi-driver \
+  --namespace kube-system \
+  --set zone=fi-hel1 \
+  --set credentials.secretName=upcloud \
+  --set snapshotController.enabled=true
+```
+
+Back up the volumes first. Use the manifests of the installed release and keep the CRDs and the Secret: deleting the CRDs deletes all VolumeSnapshots. Mounted volumes keep working, other volume operations pause until the chart's pods run.
 
 On older Helm, annotate and label each existing object before `helm upgrade --install`:
 

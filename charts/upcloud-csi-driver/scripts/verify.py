@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Lint the chart and compare it with the static Kubernetes manifests."""
 
+import copy
 import re
 import subprocess
 import sys
@@ -27,6 +28,15 @@ SHARED_SNAPSHOT_RESOURCES = {
 }
 ENCRYPTED_CLASS = ("StorageClass", "upcloud-block-storage-maxiops-encrypted")
 ZONE = "fi-hel1"
+APP_VERSION = yaml.safe_load((CHART / "Chart.yaml").read_text())["appVersion"]
+DRIVER_IMAGE = f"ghcr.io/upcloudltd/upcloud-csi:{APP_VERSION}"
+TIERS = ("maxiops", "hdd", "standard")
+
+# extraArgs value path for each (workload, container).
+EXTRA_ARGS = {
+    ("csi-upcloud-controller", "csi-provisioner"): "controller.provisioner",
+    ("csi-upcloud-controller", "csi-upcloud-plugin"): "controller.plugin",
+}
 
 HELM_LABELS = {
     "helm.sh/chart",
@@ -146,7 +156,9 @@ def helm_command(namespace, sets=None):
         "--namespace", namespace, "--include-crds",
     ]
     for item in sets or []:
-        cmd.extend(["--set", item])
+        # A tuple names another flag. --set turns {} into [""], so empty lists need --set-json.
+        flag, value = item if isinstance(item, tuple) else ("--set", item)
+        cmd.extend([flag, value])
     return cmd
 
 
@@ -209,6 +221,7 @@ def set_expected_chart_workload_changes(docs):
         "--nodehost=$(NODE_ID)",
         "--mode=node",
         f"--zone={ZONE}",
+        "--log-level=info",
     ]
     node_plugin["env"] = [
         env for env in node_plugin["env"]
@@ -223,6 +236,7 @@ def set_expected_chart_workload_changes(docs):
         "--endpoint=$(CSI_ENDPOINT)",
         "--mode=controller",
         f"--zone={ZONE}",
+        "--log-level=info",
     ]
     controller_plugin["env"] = [
         env for env in controller_plugin["env"] if env["name"] != "NODE_ID"
@@ -250,7 +264,7 @@ def set_expected_chart_workload_changes(docs):
         for container in doc["spec"]["template"]["spec"]["containers"]:
             container["image"] = container["image"].replace("k8s.gcr.io/", "registry.k8s.io/")
             if container["name"] == "csi-upcloud-plugin":
-                container["image"] = "ghcr.io/upcloudltd/upcloud-csi:v1.5.1"
+                container["image"] = DRIVER_IMAGE
 
 
 def compare(rendered_docs, manifest_docs, skip=frozenset()):
@@ -305,6 +319,120 @@ def check_credentials(plugin, secret_name):
             print(f"credentials could not be resolved from Secret keys {sorted(secret)}")
             return False
     return True
+
+
+def args_by_container(docs):
+    return {
+        (doc["metadata"]["name"], container["name"]): container.get("args", [])
+        for doc in docs if doc.get("kind") in {"Deployment", "DaemonSet"}
+        for container in doc["spec"]["template"]["spec"]["containers"]
+    }
+
+
+def check_storage_classes(reference, sets, tiers, encrypted_tiers, default):
+    """Compare rendered classes with the plain classes of the default render."""
+    plain = {
+        doc["parameters"]["tier"]: normalize(doc)
+        for doc in reference
+        if doc.get("kind") == "StorageClass" and "encryption" not in doc["parameters"]
+    }
+    expected = {}
+    for tier, suffix in [(t, "") for t in tiers] + [(t, "-encrypted") for t in encrypted_tiers]:
+        name = f"upcloud-block-storage-{tier}{suffix}"
+        storage_class = copy.deepcopy(plain[tier])
+        storage_class["metadata"]["name"] = name
+        storage_class["metadata"]["annotations"]["storageclass.kubernetes.io/is-default-class"] = (
+            "true" if name == default else "false"
+        )
+        if suffix:
+            storage_class["parameters"]["encryption"] = "data-at-rest"
+        expected[name] = storage_class
+    rendered = {
+        doc["metadata"]["name"]: normalize(doc)
+        for doc in helm_template("kube-system", sets) if doc.get("kind") == "StorageClass"
+    }
+    if rendered == expected:
+        return True
+    print(f"StorageClasses for {sets}: expected {sorted(expected)}, got {sorted(rendered)}")
+    for name in sorted(set(rendered) & set(expected)):
+        for line in diff(rendered[name], expected[name], name):
+            print(f"  {line}")
+    return False
+
+
+def check_controller_replicas():
+    ok = check_render_failure([f"zone={ZONE}", "controller.replicas=2"], "controller.replicas must be 0 or 1")
+    for replicas in (0, 1):
+        controller = find(helm_template("kube-system", [f"controller.replicas={replicas}"]),
+                          "Deployment", "csi-upcloud-controller")
+        if controller["spec"]["replicas"] != replicas:
+            print(f"controller.replicas={replicas} rendered {controller['spec']['replicas']}")
+            ok = False
+    return ok
+
+
+def check_extra_args(rendered):
+    ok = True
+    defaults = args_by_container(rendered)
+    extra = {key: [f"--extra-{path.replace('.', '-')}=1", "--extra-flag"] for key, path in EXTRA_ARGS.items()}
+    with_extra = args_by_container(helm_template("kube-system", [
+        f"extraArgs.{path}={{{','.join(extra[key])}}}" for key, path in EXTRA_ARGS.items()
+    ]))
+    for key in defaults:
+        if with_extra.get(key) != defaults[key] + extra.get(key, []):
+            print(f"extraArgs.{EXTRA_ARGS[key]} must be appended to {key[0]}/{key[1]}: {with_extra.get(key)!r}")
+            ok = False
+    return ok
+
+
+def check_log_levels():
+    ok = True
+    for value, expected in (
+        ("controller.logLevel=debug", {"csi-upcloud-controller": "debug", "csi-upcloud-node": "info"}),
+        ("node.logLevel=warn", {"csi-upcloud-controller": "info", "csi-upcloud-node": "warn"}),
+    ):
+        levels = args_by_container(helm_template("kube-system", [value]))
+        for workload, level in expected.items():
+            found = [arg for arg in levels[(workload, "csi-upcloud-plugin")] if arg.startswith("--log-level=")]
+            if found != [f"--log-level={level}"]:
+                print(f"{value}: {workload} has {found!r}, expected --log-level={level}")
+                ok = False
+    for name in ("controller.logLevel", "node.logLevel"):
+        ok = check_render_failure([f"zone={ZONE}", f"{name}=verbose"], f"{name} must be one of") and ok
+
+    verbose = args_by_container(helm_template("kube-system", ["sidecarVerbosity=2"]))
+    for key, args in verbose.items():
+        expected = [] if key[1] == "csi-upcloud-plugin" else ["--v=2"]
+        if [arg for arg in args if arg.startswith("--v=")] != expected:
+            print(f"sidecarVerbosity=2 not applied to {key[0]}/{key[1]}: {args!r}")
+            ok = False
+    for value in ("-1", "2.5", "high"):
+        ok = check_render_failure(
+            [f"zone={ZONE}", f"sidecarVerbosity={value}"], "sidecarVerbosity must be a non-negative integer"
+        ) and ok
+    return ok
+
+
+def check_storage_tiers(rendered):
+    ok = check_storage_classes(rendered, [
+        ("--set-json", "storageClasses.tiers=[]"),
+        "storageClasses.encryptedTiers={maxiops,hdd,standard}",
+        "storageClasses.defaultClass=upcloud-block-storage-standard-encrypted",
+    ], [], TIERS, "upcloud-block-storage-standard-encrypted")
+    ok = check_storage_classes(rendered, [
+        "storageClasses.tiers={hdd,hdd}", ("--set-json", "storageClasses.encryptedTiers=[]"),
+        "storageClasses.defaultClass=",
+    ], ["hdd"], [], "") and ok
+    ok = check_render_failure(
+        [f"zone={ZONE}", "storageClasses.tiers={maxiops,archive}"], 'storageClasses.tiers: unknown tier "archive"'
+    ) and ok
+    ok = check_render_failure(
+        [f"zone={ZONE}", "storageClasses.encryptedTiers=hdd"], "storageClasses.encryptedTiers must be a list"
+    ) and ok
+    ok = check_render_failure(
+        [f"zone={ZONE}", ("--set-json", "storageClasses.tiers=[]")], "is not a chart-managed StorageClass"
+    ) and ok
+    return ok
 
 
 def main():
@@ -411,7 +539,7 @@ def main():
         for container in workload["spec"]["template"]["spec"]["containers"]:
             image = container["image"]
             if container["name"] == "csi-upcloud-plugin":
-                valid = image == "ghcr.io/upcloudltd/upcloud-csi:v1.5.1"
+                valid = image == DRIVER_IMAGE
             else:
                 valid = bool(re.fullmatch(
                     r"registry\.k8s\.io/sig-storage/[\w-]+:v\d+\.\d+\.\d+", image
@@ -475,7 +603,6 @@ def main():
     custom = helm_template(
         "csi-test",
         [
-            "controller.replicas=3",
             "snapshotController.enabled=true",
             "snapshotController.replicas=4",
             "credentials.secretName=my-secret",
@@ -503,7 +630,6 @@ def main():
 
     checks = [
         controller["metadata"]["namespace"] == "csi-test",
-        controller["spec"]["replicas"] == 3,
         snapshot["spec"]["replicas"] == 4,
         snapshot["metadata"]["namespace"] == "csi-test",
         find(custom, "RoleBinding", "snapshot-controller-leaderelection-binding")["subjects"] == [{
@@ -583,6 +709,10 @@ def main():
         ]
     )
     ok = check_credentials(plugin, "my-secret") and ok
+    ok = check_controller_replicas() and ok
+    ok = check_extra_args(rendered) and ok
+    ok = check_log_levels() and ok
+    ok = check_storage_tiers(rendered) and ok
     if not all(checks):
         print("custom values were not applied as expected")
         print("plugin", plugin["image"], plugin["env"])

@@ -7,10 +7,9 @@ The controller and node pods use zone {{ .Values.zone }}.
 {{- if .Values.storageClasses.enabled }}
 
 StorageClasses:
-  upcloud-block-storage-maxiops{{ if eq .Values.storageClasses.defaultClass "upcloud-block-storage-maxiops" }} (default){{ end }}
-  upcloud-block-storage-hdd{{ if eq .Values.storageClasses.defaultClass "upcloud-block-storage-hdd" }} (default){{ end }}
-  upcloud-block-storage-standard{{ if eq .Values.storageClasses.defaultClass "upcloud-block-storage-standard" }} (default){{ end }}
-  upcloud-block-storage-maxiops-encrypted{{ if eq .Values.storageClasses.defaultClass "upcloud-block-storage-maxiops-encrypted" }} (default){{ end }}
+{{- range include "upcloud-csi-driver.storageClasses" . | fromJsonArray }}
+  {{ .name }}{{ if eq $.Values.storageClasses.defaultClass .name }} (default){{ end }}
+{{- end }}
 {{- else }}
 
 StorageClasses were left for you to manage (storageClasses.enabled=false).

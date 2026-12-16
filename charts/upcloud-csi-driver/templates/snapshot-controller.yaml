@@ -30,7 +30,7 @@ spec:
         - name: snapshot-controller
           image: {{ include "upcloud-csi-driver.image" .Values.sidecars.snapshotController }}
           args:
-            - "--v=5"
+            - {{ include "upcloud-csi-driver.verbosityArg" . | quote }}
             - "--leader-election=true"
           imagePullPolicy: IfNotPresent
           {{- with .Values.resources.snapshotController }}

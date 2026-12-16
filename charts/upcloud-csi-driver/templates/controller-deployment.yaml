@@ -1,3 +1,6 @@
+{{- if gt (int .Values.controller.replicas) 1 }}
+{{- fail "controller.replicas must be 0 or 1: the controller sidecars do not use leader election" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -31,8 +34,11 @@ spec:
           image: {{ include "upcloud-csi-driver.image" .Values.sidecars.provisioner }}
           args:
             - "--csi-address=$(ADDRESS)"
-            - "--v=5"
+            - {{ include "upcloud-csi-driver.verbosityArg" . | quote }}
             - "--timeout=600s"
+          {{- with .Values.extraArgs.controller.provisioner }}
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           env:
             - name: ADDRESS
               value: /var/lib/csi/sockets/pluginproxy/csi.sock
@@ -47,7 +53,7 @@ spec:
         - name: csi-attacher
           image: {{ include "upcloud-csi-driver.image" .Values.sidecars.attacher }}
           args:
-            - "--v=5"
+            - {{ include "upcloud-csi-driver.verbosityArg" . | quote }}
             - "--csi-address=$(ADDRESS)"
             - "--timeout=600s"
           env:
@@ -64,7 +70,7 @@ spec:
         - name: csi-resizer
           image: {{ include "upcloud-csi-driver.image" .Values.sidecars.resizer }}
           args:
-            - "--v=5"
+            - {{ include "upcloud-csi-driver.verbosityArg" . | quote }}
             - "--timeout=600s"
             - "--csi-address=$(ADDRESS)"
             - "--handle-volume-inuse-error=true"
@@ -83,7 +89,7 @@ spec:
           image: {{ include "upcloud-csi-driver.image" .Values.sidecars.snapshotter }}
           args:
             - "--csi-address=$(ADDRESS)"
-            - "--v=5"
+            - {{ include "upcloud-csi-driver.verbosityArg" . | quote }}
             - "--timeout=600s"
             - "--leader-election=false"
           env:
@@ -98,11 +104,15 @@ spec:
             - name: socket-dir
               mountPath: /var/lib/csi/sockets/pluginproxy/
         - name: csi-upcloud-plugin
-          image: {{ include "upcloud-csi-driver.image" .Values.image }}
+          image: {{ include "upcloud-csi-driver.driverImage" . }}
           args:
             - "--endpoint=$(CSI_ENDPOINT)"
             - "--mode=controller"
             - {{ printf "--zone=%s" (include "upcloud-csi-driver.zone" .) | quote }}
+            - {{ include "upcloud-csi-driver.logLevelArg" (dict "name" "controller.logLevel" "level" .Values.controller.logLevel) | quote }}
+          {{- with .Values.extraArgs.controller.plugin }}
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           env:
             - name: CSI_ENDPOINT
               value: unix:///var/lib/csi/sockets/pluginproxy/csi.sock

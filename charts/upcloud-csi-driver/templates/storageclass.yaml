@@ -1,11 +1,6 @@
 {{/* Cluster-scoped. The static manifest sets namespace; kubectl drops it and Helm rejects it. */}}
 {{- if .Values.storageClasses.enabled }}
-{{- $classes := list
-  (dict "name" "upcloud-block-storage-maxiops" "tier" "maxiops")
-  (dict "name" "upcloud-block-storage-hdd" "tier" "hdd")
-  (dict "name" "upcloud-block-storage-standard" "tier" "standard")
-  (dict "name" "upcloud-block-storage-maxiops-encrypted" "tier" "maxiops" "encryption" "data-at-rest")
-}}
+{{- $classes := include "upcloud-csi-driver.storageClasses" . | fromJsonArray }}
 {{- $defaultClass := .Values.storageClasses.defaultClass }}
 {{- if not (kindIs "string" $defaultClass) }}
 {{- fail "storageClasses.defaultClass must be a StorageClass name or an empty string" }}
